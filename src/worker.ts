@@ -38,7 +38,7 @@ import {
 } from "./acp-bridge.js";
 import { handleMediaMessage } from "./media-pipeline.js";
 import { createProactiveContext } from "./proactive-context.js";
-import { resetDirectChat, sendToDirectAgent } from "./direct-chat.js";
+import { onConversationActivity, RESET_MESSAGE, sendDirectMessage, type DirectChatEnv } from "./direct-chat.js";
 import {
   getPersistedTelegramUpdateOffset,
   persistTelegramUpdateOffset,
@@ -857,6 +857,28 @@ export const plugin = definePlugin({
       pollingActive = false;
     });
 
+    // --- Private chat: agents that write first, and replies after the watch ended ---
+
+    const forwardConversation = async (event: PluginEvent) => {
+      const rt = ensureRuntime();
+      if (!rt?.config.directChatAgentId || !rt.config.allowedTelegramUserIds?.length) return;
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+      const isComment = event.eventType === "issue.comment.created";
+      const conversationId = isComment ? event.entityId : asNonEmptyString(payload.issueId);
+      if (!conversationId || (isComment && event.actorType !== "agent")) return;
+      try {
+        await onConversationActivity(ctx, directChatEnv(ctx, { ...rt, companyId: event.companyId }), {
+          conversationId,
+          commentId: asNonEmptyString(payload.commentId) ?? undefined,
+          conversationUserId: asNonEmptyString(payload.conversationUserId) ?? undefined,
+        });
+      } catch (err) {
+        ctx.logger.error("Failed to forward an agent chat message", { conversationId, error: String(err) });
+      }
+    };
+    ctx.events.on("issue.comment.created", forwardConversation);
+    ctx.events.on("agent.run.finished", forwardConversation);
+
     // --- Phase 2: ACP output listener (cross-plugin events) ---
     setupAcpOutputListener(ctx, () => runtime?.token ?? null);
 
@@ -1451,6 +1473,29 @@ export const plugin = definePlugin({
   },
 });
 
+/** Reused briefly: the host limits how often a plugin may resolve secrets. */
+const BOARD_TOKEN_TTL_MS = 5 * 60 * 1000;
+let cachedBoardToken: { companyId: string; value: string; expires: number } | null = null;
+
+function directChatEnv(
+  ctx: PluginContext,
+  source: { token: string; config: TelegramConfig; baseUrl: string; companyId: string },
+): DirectChatEnv {
+  const { token, config, baseUrl, companyId } = source;
+  return {
+    token,
+    baseUrl,
+    companyId,
+    agentId: config.directChatAgentId,
+    resolveBoardToken: async () => {
+      if (cachedBoardToken?.companyId === companyId && cachedBoardToken.expires > Date.now()) return cachedBoardToken.value;
+      const value = await resolveBoardApiToken(ctx, config, companyId);
+      cachedBoardToken = value ? { companyId, value, expires: Date.now() + BOARD_TOKEN_TTL_MS } : null;
+      return value;
+    },
+  };
+}
+
 export async function handleUpdate(
   ctx: PluginContext,
   token: string,
@@ -1521,7 +1566,10 @@ export async function handleUpdate(
     }
   }
 
-  const botCommand = msg.entities?.find((e) => e.type === "bot_command" && e.offset === 0);
+  const directChat = Boolean(config.directChatAgentId) && msg.chat.type === "private";
+  const botCommand = directChat && text === RESET_MESSAGE
+    ? undefined
+    : msg.entities?.find((e) => e.type === "bot_command" && e.offset === 0);
   if (botCommand && config.enableCommands) {
     const fullCommand = text.slice(botCommand.offset, botCommand.offset + botCommand.length);
     const command = fullCommand.replace(/^\//, "").replace(/@.*$/, "");
@@ -1529,11 +1577,6 @@ export async function handleUpdate(
     // undefined on unlinked chats: /connect and /help still work, and the
     // company-scoped handlers answer with their "not linked" guidance.
     const companyId = (await resolveCompanyIdOrNull(ctx, chatId)) ?? undefined;
-
-    if (command === "new" && config.directChatAgentId && msg.chat.type === "private") {
-      await resetDirectChat(ctx, token, chatId);
-      return;
-    }
 
     // Phase 4: Check custom commands first
     if (command === "commands") {
@@ -1550,6 +1593,7 @@ export async function handleUpdate(
     return;
   }
 
+  let conversationId: string | undefined;
   if (config.enableInbound && msg.reply_to_message?.from?.is_bot) {
     const replyToId = msg.reply_to_message.message_id;
     const mapping = await ctx.state.get({
@@ -1589,10 +1633,11 @@ export async function handleUpdate(
         });
       }
     }
-    if (mapping) return;
+    if (mapping?.entityType === "agent_chat") conversationId = mapping.entityId;
+    else if (mapping) return;
   }
 
-  if (config.directChatAgentId && msg.chat.type === "private" && !botCommand) {
+  if (directChat && !botCommand) {
     if (!config.allowedTelegramUserIds?.length) {
       // Anyone can open a private chat with a bot, and every message starts a run.
       await sendMessage(ctx, token, chatId, "Chatting with an agent requires your user ID in the plugin's allowed Telegram user IDs.");
@@ -1603,7 +1648,12 @@ export async function handleUpdate(
       await sendMessage(ctx, token, chatId, "This chat is not linked to a Paperclip company. Use /connect first.");
       return;
     }
-    sendToDirectAgent(ctx, { token, chatId, agentId: config.directChatAgentId, companyId }, text);
+    await sendDirectMessage(ctx, directChatEnv(ctx, { token, config, baseUrl, companyId }), {
+      chatId,
+      messageId: msg.message_id,
+      text,
+      conversationId,
+    });
   }
 }
 

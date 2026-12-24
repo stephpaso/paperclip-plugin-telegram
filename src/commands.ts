@@ -32,7 +32,6 @@ export const BOT_COMMANDS: BotCommand[] = [
   { command: "agents", description: "List agents with current status" },
   { command: "approve", description: "Approve a pending request by ID" },
   { command: "help", description: "Show available commands" },
-  { command: "new", description: "Start a new private conversation with the agent" },
   { command: "connect", description: "Link this chat to a Paperclip company" },
   { command: "connect_topic", description: "Map a project to a forum topic" },
   { command: "topics", description: "List or remove forum topic mappings" },
@@ -66,7 +65,6 @@ export const HELP_GROUPS: HelpGroup[] = [
       { usage: "/status", description: "Company health: active agents, open issues" },
       { usage: "/issues [project]", description: "List open issues (optionally by project)" },
       { usage: "/help", description: "Show available commands" },
-      { usage: "/new", description: "Start a new private conversation with the agent" },
     ],
   },
   {

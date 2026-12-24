@@ -1560,7 +1560,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
             onChange={(value) => updateAccessField("directChatAgentId", value)}
             value={accessConfig.directChatAgentId}
           >
-            Agent that answers free-text messages in a private chat with the bot. Every message starts an agent run. Requires at least one allowed user ID and a chat linked with /connect.
+            Free-text messages in a private chat with the bot go to this agent's Paperclip chat, and agents that write to you there reach you on Telegram. Every message starts an agent run; /new starts a new conversation. Requires Board Access, at least one allowed user ID and a chat linked with /connect.
           </AgentField>
         </div>
 

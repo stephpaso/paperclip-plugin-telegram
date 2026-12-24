@@ -226,13 +226,22 @@ function asSecretId(value: unknown): string {
   return asString(value);
 }
 
-/** Current hosts reject bare UUIDs and require { type: "secret_ref", secretId }. */
-function withSecretRefObjects(configJson: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Current hosts reject bare UUIDs and require { type: "secret_ref", secretId }.
+ * An unchanged secret keeps its stored ref, which may pin a version.
+ */
+function withSecretRefObjects(
+  configJson: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): Record<string, unknown> {
   const next = { ...configJson };
   for (const field of SECRET_REF_FIELDS) {
     const value = next[field];
     if (typeof value === "string" && SECRET_UUID_RE.test(value.trim())) {
-      next[field] = { type: "secret_ref", secretId: value.trim() };
+      const secretId = value.trim();
+      const current = stored[field];
+      const unchanged = current && typeof current === "object" && asSecretId(current) === secretId;
+      next[field] = unchanged ? current : { type: "secret_ref", secretId };
     }
   }
   return next;
@@ -602,8 +611,12 @@ async function fetchCompanySecrets(companyId: string): Promise<CompanySecretSumm
   );
 }
 
-async function savePluginConfig(rawConfig: Record<string, unknown>, companyId?: string | null): Promise<void> {
-  const configJson = withSecretRefObjects(rawConfig);
+async function savePluginConfig(
+  nextConfig: Record<string, unknown>,
+  companyId: string | null | undefined,
+  storedConfig: Record<string, unknown>,
+): Promise<void> {
+  const configJson = withSecretRefObjects(nextConfig, storedConfig);
   const scopedCompanyId = companyId?.trim();
   await fetchHostJson(pluginConfigPath(), {
     method: "POST",
@@ -994,7 +1007,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...boardConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setBoardSnapshot(boardConfig);
       setBoardConfigMessage({
         tone: "success",
@@ -1018,7 +1031,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...accessConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setAccessSnapshot(accessConfig);
       setAccessMessage({
         tone: "success",
@@ -1042,7 +1055,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...routingConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setRoutingSnapshot(routingConfig);
       setRoutingMessage({
         tone: "success",
@@ -1066,7 +1079,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...connectionConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setConnectionSnapshot(connectionConfig);
       setConnectionMessage({
         tone: "success",
@@ -1090,7 +1103,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...mediaConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setMediaSnapshot(mediaConfig);
       setMediaMessage({
         tone: "success",
@@ -1114,7 +1127,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...escalationConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setEscalationSnapshot(escalationConfig);
       setEscalationMessage({
         tone: "success",
@@ -1138,7 +1151,7 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
     try {
       const currentConfig = await fetchPluginConfig(companyId);
       const nextConfig = { ...currentConfig, ...proactiveConfig };
-      await savePluginConfig(nextConfig, companyId);
+      await savePluginConfig(nextConfig, companyId, currentConfig);
       setProactiveSnapshot(proactiveConfig);
       setProactiveMessage({
         tone: "success",

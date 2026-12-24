@@ -640,11 +640,9 @@ async function bootstrapRuntime(
     pollingActive = true;
     // Capture at module load, not here: this callback belongs to a short-lived
     // host invocation. The polling descendants must make proactive RPC calls.
-    runOutsideInvocation(() => pollUpdates(createProactiveContext(ctx))).catch((err) => {
-      // Let the next configuration delivery start a new loop.
-      pollingActive = false;
-      ctx.logger.error("Polling loop crashed", { error: String(err) });
-    });
+    runOutsideInvocation(() => pollUpdates(createProactiveContext(ctx))).catch((err) =>
+      ctx.logger.error("Polling loop crashed", { error: String(err) }),
+    );
   }
 
   ctx.logger.info("Telegram plugin runtime ready", { companyId });

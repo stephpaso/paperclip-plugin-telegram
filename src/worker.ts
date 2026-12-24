@@ -37,6 +37,7 @@ import {
   setupAcpOutputListener,
 } from "./acp-bridge.js";
 import { handleMediaMessage } from "./media-pipeline.js";
+import { createProactiveContext } from "./proactive-context.js";
 import {
   getPersistedTelegramUpdateOffset,
   persistTelegramUpdateOffset,
@@ -639,9 +640,11 @@ async function bootstrapRuntime(
     pollingActive = true;
     // Capture at module load, not here: this callback belongs to a short-lived
     // host invocation. The polling descendants must make proactive RPC calls.
-    runOutsideInvocation(() => pollUpdates(ctx)).catch((err) =>
-      ctx.logger.error("Polling loop crashed", { error: String(err) }),
-    );
+    runOutsideInvocation(() => pollUpdates(createProactiveContext(ctx))).catch((err) => {
+      // Let the next configuration delivery start a new loop.
+      pollingActive = false;
+      ctx.logger.error("Polling loop crashed", { error: String(err) });
+    });
   }
 
   ctx.logger.info("Telegram plugin runtime ready", { companyId });
@@ -661,8 +664,17 @@ async function bootstrapRuntime(
  */
 async function pollUpdates(ctx: PluginContext): Promise<void> {
   ctx.logger.info("Telegram polling loop starting");
-  let lastUpdateId = await getPersistedTelegramUpdateOffset(ctx);
+  let lastUpdateId: number | null = null;
   while (pollingActive) {
+    if (lastUpdateId === null) {
+      try {
+        lastUpdateId = await getPersistedTelegramUpdateOffset(ctx);
+      } catch (err) {
+        ctx.logger.error("Failed to read Telegram polling offset", { error: String(err) });
+        await new Promise((r) => setTimeout(r, 5000));
+        continue;
+      }
+    }
     const rt = runtime;
     if (!rt || !(rt.config.enableCommands || rt.config.enableInbound)) {
       await new Promise((r) => setTimeout(r, 2000));

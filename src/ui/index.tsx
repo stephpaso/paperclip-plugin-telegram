@@ -217,6 +217,27 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+const SECRET_REF_FIELDS = ["telegramBotTokenRef", "paperclipBoardApiTokenRef", "transcriptionApiKeyRef"];
+const SECRET_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The form edits a bare secret UUID; stored refs may be a UUID or a secret_ref object. */
+function asSecretId(value: unknown): string {
+  if (value && typeof value === "object") return asString((value as { secretId?: unknown }).secretId);
+  return asString(value);
+}
+
+/** Current hosts reject bare UUIDs and require { type: "secret_ref", secretId }. */
+function withSecretRefObjects(configJson: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...configJson };
+  for (const field of SECRET_REF_FIELDS) {
+    const value = next[field];
+    if (typeof value === "string" && SECRET_UUID_RE.test(value.trim())) {
+      next[field] = { type: "secret_ref", secretId: value.trim() };
+    }
+  }
+  return next;
+}
+
 function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
@@ -292,7 +313,7 @@ function extractRoutingConfig(config: Record<string, unknown>): TelegramRoutingC
 
 function extractConnectionConfig(config: Record<string, unknown>): TelegramConnectionConfig {
   return {
-    telegramBotTokenRef: asString(config.telegramBotTokenRef),
+    telegramBotTokenRef: asSecretId(config.telegramBotTokenRef),
     paperclipBaseUrl: asString(config.paperclipBaseUrl) || DEFAULT_CONNECTION_CONFIG.paperclipBaseUrl,
     paperclipPublicUrl: asString(config.paperclipPublicUrl),
   };
@@ -300,7 +321,7 @@ function extractConnectionConfig(config: Record<string, unknown>): TelegramConne
 
 function extractBoardConfig(config: Record<string, unknown>): TelegramBoardConfig {
   return {
-    paperclipBoardApiTokenRef: asString(config.paperclipBoardApiTokenRef),
+    paperclipBoardApiTokenRef: asSecretId(config.paperclipBoardApiTokenRef),
   };
 }
 
@@ -315,7 +336,7 @@ function extractAccessConfig(config: Record<string, unknown>): TelegramAccessCon
 
 function extractMediaConfig(config: Record<string, unknown>): TelegramMediaConfig {
   return {
-    transcriptionApiKeyRef: asString(config.transcriptionApiKeyRef),
+    transcriptionApiKeyRef: asSecretId(config.transcriptionApiKeyRef),
     briefAgentId: asString(config.briefAgentId),
     briefAgentChatIds: asStringArray(config.briefAgentChatIds),
   };
@@ -581,7 +602,8 @@ async function fetchCompanySecrets(companyId: string): Promise<CompanySecretSumm
   );
 }
 
-async function savePluginConfig(configJson: Record<string, unknown>, companyId?: string | null): Promise<void> {
+async function savePluginConfig(rawConfig: Record<string, unknown>, companyId?: string | null): Promise<void> {
+  const configJson = withSecretRefObjects(rawConfig);
   const scopedCompanyId = companyId?.trim();
   await fetchHostJson(pluginConfigPath(), {
     method: "POST",

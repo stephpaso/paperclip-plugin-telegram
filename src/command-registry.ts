@@ -122,7 +122,7 @@ function approvalStateKey(approvalId: string): string {
 
 const BUILTIN_COMMANDS = new Set([
   "status", "issues", "agents", "approve", "help",
-  "connect", "connect_topic", "topics", "acp", "commands",
+  "connect", "connect_topic", "topics", "acp", "commands", "new",
 ]);
 
 // --- Command registry ---

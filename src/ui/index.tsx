@@ -96,6 +96,7 @@ type TelegramAccessConfig = {
   enableInbound: boolean;
   allowedTelegramUserIds: string[];
   allowedTelegramChatIds: string[];
+  directChatAgentId: string;
 };
 
 type TelegramMediaConfig = {
@@ -162,6 +163,7 @@ const DEFAULT_ACCESS_CONFIG: TelegramAccessConfig = {
   enableInbound: true,
   allowedTelegramUserIds: [],
   allowedTelegramChatIds: [],
+  directChatAgentId: "",
 };
 
 const DEFAULT_MEDIA_CONFIG: TelegramMediaConfig = {
@@ -340,6 +342,7 @@ function extractAccessConfig(config: Record<string, unknown>): TelegramAccessCon
     enableInbound: asBoolean(config.enableInbound, DEFAULT_ACCESS_CONFIG.enableInbound),
     allowedTelegramUserIds: asStringArray(config.allowedTelegramUserIds),
     allowedTelegramChatIds: asStringArray(config.allowedTelegramChatIds),
+    directChatAgentId: asString(config.directChatAgentId),
   };
 }
 
@@ -1550,6 +1553,15 @@ export function TelegramSettingsPage({ context }: PluginSettingsPageProps): Reac
           >
             Optional. One chat ID per line. Use private DM IDs and/or private group IDs. If both user and chat allowlists are set, both must match.
           </ArrayField>
+          <AgentField
+            companyId={companyId}
+            disabled={accessLoading || accessSaving}
+            label="Private chat agent"
+            onChange={(value) => updateAccessField("directChatAgentId", value)}
+            value={accessConfig.directChatAgentId}
+          >
+            Agent that answers free-text messages in a private chat with the bot. Every message starts an agent run. Requires at least one allowed user ID and a chat linked with /connect.
+          </AgentField>
         </div>
 
         {accessMessage ? <NoticeBlock notice={accessMessage} /> : null}
@@ -2437,6 +2449,60 @@ function SecretRefField({
       />
       <span style={{ color: "#6b7280", fontSize: 12 }}>{children}</span>
       {error ? <span style={{ color: "#b91c1c", fontSize: 12 }}>Could not load company secrets: {error}</span> : null}
+    </label>
+  );
+}
+
+function AgentField({
+  label,
+  value,
+  disabled,
+  companyId,
+  children,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  companyId: string;
+  children: React.ReactNode;
+  onChange(value: string): void;
+}): React.JSX.Element {
+  const [agents, setAgents] = useState<Array<{ id: string; name: string }>>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    fetchHostJson<Array<{ id: string; name: string }>>(`/api/companies/${encodeURIComponent(companyId)}/agents`)
+      .then((list) => {
+        if (!cancelled) setAgents([...list].sort((a, b) => a.name.localeCompare(b.name)));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(getErrorMessage(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
+  return (
+    <label style={{ display: "grid", gap: 5 }}>
+      <span style={{ color: "#4b5563", fontSize: 12, fontWeight: 700 }}>{label}</span>
+      <select
+        disabled={disabled || !companyId}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        style={standardInputStyle}
+        value={value}
+      >
+        <option value="">Off</option>
+        {value && !agents.some((agent) => agent.id === value) ? <option value={value}>{value}</option> : null}
+        {agents.map((agent) => (
+          <option key={agent.id} value={agent.id}>{agent.name}</option>
+        ))}
+      </select>
+      <span style={{ color: "#6b7280", fontSize: 12 }}>{children}</span>
+      {error ? <span style={{ color: "#b91c1c", fontSize: 12 }}>Could not load agents: {error}</span> : null}
     </label>
   );
 }

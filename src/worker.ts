@@ -38,6 +38,7 @@ import {
 } from "./acp-bridge.js";
 import { handleMediaMessage } from "./media-pipeline.js";
 import { createProactiveContext } from "./proactive-context.js";
+import { resetDirectChat, sendToDirectAgent } from "./direct-chat.js";
 import {
   getPersistedTelegramUpdateOffset,
   persistTelegramUpdateOffset,
@@ -97,6 +98,7 @@ type TelegramConfig = {
   escalationDefaultAction: "defer" | "auto_reply" | "close";
   escalationHoldMessage: string;
   // Phase 3: Media Pipeline
+  directChatAgentId: string;
   briefAgentId: string;
   briefAgentChatIds: string[];
   transcriptionApiKeyRef: string;
@@ -1528,6 +1530,11 @@ export async function handleUpdate(
     // company-scoped handlers answer with their "not linked" guidance.
     const companyId = (await resolveCompanyIdOrNull(ctx, chatId)) ?? undefined;
 
+    if (command === "new" && config.directChatAgentId && msg.chat.type === "private") {
+      await resetDirectChat(ctx, token, chatId);
+      return;
+    }
+
     // Phase 4: Check custom commands first
     if (command === "commands") {
       await handleCommandsCommand(ctx, token, chatId, args, threadId, companyId);
@@ -1582,6 +1589,21 @@ export async function handleUpdate(
         });
       }
     }
+    if (mapping) return;
+  }
+
+  if (config.directChatAgentId && msg.chat.type === "private" && !botCommand) {
+    if (!config.allowedTelegramUserIds?.length) {
+      // Anyone can open a private chat with a bot, and every message starts a run.
+      await sendMessage(ctx, token, chatId, "Chatting with an agent requires your user ID in the plugin's allowed Telegram user IDs.");
+      return;
+    }
+    const companyId = await resolveCompanyIdOrNull(ctx, chatId);
+    if (!companyId) {
+      await sendMessage(ctx, token, chatId, "This chat is not linked to a Paperclip company. Use /connect first.");
+      return;
+    }
+    sendToDirectAgent(ctx, { token, chatId, agentId: config.directChatAgentId, companyId }, text);
   }
 }
 
